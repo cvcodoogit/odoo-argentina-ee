@@ -1,2 +1,0 @@
-genshi==0.7.9
-aeroolib @ git+https://github.com/aeroo/aeroolib@master
