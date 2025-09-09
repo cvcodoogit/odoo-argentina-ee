@@ -14,3 +14,7 @@
 	path = ingadhoc/account-payment
 	url = https://github.com/cvcodoogit/account-payment.git
 	branch = 18.0
+[submodule "ingadhoc/aeroo_reports"]
+	path = ingadhoc/aeroo_reports
+	url = https://github.com/ingadhoc/aeroo_reports.git
+	branch = 18.0
