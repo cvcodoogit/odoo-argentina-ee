@@ -1,0 +1,1 @@
+./scripts/update_submodules.sh git-syncall
