@@ -18,6 +18,7 @@ class StockNegativeConfirmWizard(models.TransientModel):
             picking.write({"x_studio_acepta_stock_negativo": True})
         else:
             picking.write({"accept_negative_ok": True})
+            picking.write({"stock_ok": True})
         # Traza con detalle de faltantes
         body_lines = []
         for ln in self.line_ids:
