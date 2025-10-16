@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+  <record id="view_picking_form_inherit_negative_confirm" model="ir.ui.view">
+    <field name="name">stock.picking.form.negative.confirm</field>
+    <field name="model">stock.picking</field>
+    <field name="inherit_id" ref="stock.view_picking_form"/>
+    <field name="arch" type="xml">
+      <xpath expr="//header" position="inside">
+        <button name="action_check_shortages_and_open_wizard"
+                type="object"
+                string="Revisar stock / Aceptar negativo"
+                class="oe_highlight"
+                modifiers="{'invisible': [['state','not in',('confirmed','assigned')]]}"/>
+      </xpath>
+      <xpath expr="//sheet/notebook" position="inside">
+        <page string="Aprobación de stock negativo">
+          <group>
+            <field name="accept_negative_ok"/>
+            <field name="stock_ok"/>
+          </group>
+        </page>
+      </xpath>
+    </field>
+  </record>
+</odoo>
