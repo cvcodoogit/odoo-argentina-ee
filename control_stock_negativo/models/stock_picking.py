@@ -1,26 +1,32 @@
 # -*- coding: utf-8 -*-
 from odoo import api, fields, models, _
 
+
 class StockPicking(models.Model):
     _inherit = "stock.picking"
 
-    # Campo propio por si no existiera el de Studio.
+    # Si ya tenés un booleano de Studio (x_studio_acepta_stock_negativo),
+    # este campo propio no molesta. El wizard primero intenta escribir el de Studio.
     accept_negative_ok = fields.Boolean(
         string="Acepta validar con stock negativo",
         help="Marcado cuando el usuario acepta validar con stock insuficiente desde el wizard."
     )
 
+    # Se marca en True cuando TODAS las líneas con demanda tienen stock suficiente
+    # en su ubicación origen exacta (y lote si corresponde).
     stock_ok = fields.Boolean(
         string="Stock OK",
-        help="Marcado automáticamente cuando todas las líneas del picking tienen stock suficiente en su ubicación origen."
+        help="Marcado automáticamente cuando todas las líneas con demanda tienen stock suficiente en su ubicación origen."
     )
 
+    # ---------- Helpers ----------
+
     def _quant_available_at_location(self, product, location, company, lot=False):
-        """Stock FÍSICO en la ubicación EXACTA (sin sububicaciones)."""
+        """Stock FÍSICO en la ubicación EXACTA (sin sububicaciones) y por lote si aplica."""
         Quant = self.env["stock.quant"].sudo()
         domain = [
             ("product_id", "=", product.id),
-            ("location_id", "=", location.id),
+            ("location_id", "=", location.id),   # EXACTA
             ("company_id", "=", company.id),
         ]
         if lot:
@@ -30,28 +36,39 @@ class StockPicking(models.Model):
             qty += (q.quantity or 0.0)
         return qty
 
+    # ---------- Acción principal ----------
+
     def action_check_shortages_and_open_wizard(self):
-        """Botón/Acción: revisa stock por línea. Si hay faltantes, abre wizard con Aceptar/Cancelar.
-        Si no hay faltantes, notifica. NO valida automáticamente.
+        """
+        Revisa stock por línea (ubicación ORIGEN exacta + producto + lote).
+        - Si hay faltantes: pone stock_ok=False y abre wizard con Aceptar/Cancelar.
+        - Si NO hay faltantes: pone stock_ok=True y muestra notificación “Stock OK”.
+        NO valida automáticamente.
         """
         self.ensure_one()
         picking = self
 
-        # Construir faltantes por línea (ubicación ORIGEN exacta + producto + lote)
         shortages = []
+        lines_checked = 0  # cantidad de líneas con demanda (>0) que realmente evaluamos
+
         for line in picking.move_line_ids:
             src = line.location_id
-            if not src or src.usage != "internal":
-                continue
-
             product = line.product_id
             lot = line.lot_id
-            # Odoo 18 usa line.quantity; fallback a qty_done por seguridad
+
+            # Odoo 18 usa 'quantity'; por compatibilidad, si no está, usamos 'qty_done'
             qty_to_consume = line.quantity if "quantity" in line._fields else (line.qty_done or 0.0)
             if not qty_to_consume or qty_to_consume <= 0.0:
+                continue  # nada que consumir en esta línea
+
+            lines_checked += 1
+
+            # Solo chequeamos contra stock físico si la ubicación origen es interna
+            if not src or src.usage != "internal":
+                # Para ubicaciones no internas (proveedor, producción, etc.) no generamos faltante local
                 continue
 
-            # Convertir a UoM base del producto (coherente con quants)
+            # Convertir a UoM base del producto (coherente con stock.quant)
             qty_base = line.product_uom_id._compute_quantity(
                 qty_to_consume, product.uom_id, rounding_method="HALF-UP"
             )
@@ -67,24 +84,45 @@ class StockPicking(models.Model):
                     "deficit": qty_base - available,
                 })
 
+        # Si no se chequeó ninguna línea con demanda, informamos y no tocamos el flag
+        if lines_checked == 0:
+            return {
+                "type": "ir.actions.client",
+                "tag": "display_notification",
+                "params": {
+                    "title": _("Sin cantidades a consumir"),
+                    "message": _("No hay cantidades positivas en las líneas para verificar."),
+                    "sticky": False,
+                    "type": "info",
+                },
+            }
+
+        # Caso OK: todas las líneas con demanda tienen stock suficiente
         if not shortages:
-            # Sin faltantes → marcar Stock OK y avisar
             try:
-                self.write({'stock_ok': True})
+                if "stock_ok" in self._fields:
+                    self.write({"stock_ok": True})
             except Exception:
+                # No bloquear por errores de escritura del flag
                 pass
             return {
                 "type": "ir.actions.client",
                 "tag": "display_notification",
                 "params": {
                     "title": _("Stock OK"),
-                    "message": _("Todas las líneas tienen stock suficiente en su ubicación origen."),
+                    "message": _("Todas las líneas con demanda tienen stock suficiente."),
                     "sticky": False,
                     "type": "success",
                 },
             }
 
-        # Crear wizard y líneas
+        # Caso con faltantes: marcar stock_ok=False y abrir wizard con el detalle
+        try:
+            if "stock_ok" in self._fields:
+                self.write({"stock_ok": False})
+        except Exception:
+            pass
+
         Wiz = self.env["stock.negative.confirm.wizard"].sudo()
         wiz_lines_vals = []
         for item in shortages:
@@ -97,20 +135,15 @@ class StockPicking(models.Model):
                 "deficit": item["deficit"],
             }))
 
-                    # Hay faltantes: aseguramos Stock OK en False
-        try:
-            self.write({'stock_ok': False})
-        except Exception:
-            pass
-
         wiz = Wiz.create({
             "picking_id": picking.id,
             "line_ids": wiz_lines_vals,
-            "note": _("Se detectaron líneas con stock insuficiente.\n"
-                        "¿Deseás continuar y marcar que aceptás validar con stock negativo?"),
+            "note": _(
+                "Se detectaron líneas con stock insuficiente.\n"
+                "¿Deseás continuar y marcar que aceptás validar con stock negativo?"
+            ),
         })
 
-        # Abrir el wizard modal
         return {
             "type": "ir.actions.act_window",
             "res_model": "stock.negative.confirm.wizard",
@@ -118,3 +151,4 @@ class StockPicking(models.Model):
             "res_id": wiz.id,
             "target": "new",
         }
+
