@@ -102,6 +102,7 @@ class StockPicking(models.Model):
             try:
                 if "stock_ok" in self._fields:
                     self.write({"stock_ok": True})
+                    self.write({"accept_negative_ok": True})
             except Exception:
                 # No bloquear por errores de escritura del flag
                 pass
